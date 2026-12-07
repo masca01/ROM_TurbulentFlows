@@ -8,6 +8,8 @@ validation data.
 - `rom/` is the shared library. Importing it runs nothing.
 - `studies/` holds the scripts that produced the results, in pipeline order 1 → 8.
 - `tools/` holds viewers and quick checks.
+- `matlab/` holds the MATLAB code of the MMAE 513 course project (POD and β-VAE on the cylinder
+  wake, the turbulent channel and isotropic turbulence; Chapter 4 of the thesis). See `matlab/README.md`.
 - The data, checkpoints and results are **not** in the repository (about 138 GB).
 
 ## Folder layout

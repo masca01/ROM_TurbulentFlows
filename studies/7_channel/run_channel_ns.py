@@ -66,6 +66,14 @@ Usage (from the repository folder):
     python3 studies/7_channel/run_channel_ns.py --plan        # what is left and the time
     python3 studies/7_channel/run_channel_ns.py               # A then B (or --stage A / --stage B)
     --epochs N (all trainings)   --n 500  --subsets 1  --suffix smoke   quick checks
+    --arms ns_long8,jitter   train only these arms (the real-only baseline is always trained; the
+                             1000-epoch real-only control only if 'baseline_long' is listed)
+    --out-suffix ep2000      write the trainings to channel_ns_results_ep2000.csv, keep reading the
+                             screen from channel_ns_screen.csv
+
+Convergence check (Dec 2026, thesis Ch. 8: is the network still training-limited?):
+    python3 studies/7_channel/run_channel_ns.py --stage B --n 500 --epochs 2000 --arms none --out-suffix ep2000
+    python3 studies/7_channel/run_channel_ns.py --stage B --n 500 --epochs 2000 --arms ns_long8,jitter --out-suffix ep2000
 """
 import os, sys, csv, time, collections
 import numpy as np
@@ -120,7 +128,7 @@ B_FIELDS = ["date", "dataset", "n_real", "sampling", "subset", "kind", "arm", "l
 
 
 def _args(argv):
-    o = {"plan": False, "stage": "AB", "n": N_REAL, "subsets": N_SUBSETS, "epochs": EPOCHS}
+    o = {"plan": False, "stage": "AB", "n": N_REAL, "subsets": N_SUBSETS, "epochs": EPOCHS, "arms": None}
     it = iter(argv)
     for a in it:
         if a == "--plan": o["plan"] = True
@@ -128,8 +136,14 @@ def _args(argv):
         elif a == "--n": o["n"] = [int(x) for x in next(it).split(",")]
         elif a == "--subsets": o["subsets"] = int(next(it))
         elif a == "--epochs": o["epochs"] = int(next(it))
+        elif a == "--arms":
+            v = next(it)
+            o["arms"] = set() if v == "none" else set(v.split(","))
+        elif a == "--out-suffix":
+            global TRAIN_CSV
+            TRAIN_CSV = TRAIN_CSV.replace(".csv", f"_{next(it)}.csv")
         elif a == "--suffix":
-            global SCREEN_CSV, TRAIN_CSV
+            global SCREEN_CSV
             suf = next(it)
             SCREEN_CSV = SCREEN_CSV.replace(".csv", f"_{suf}.csv")
             TRAIN_CSV = TRAIN_CSV.replace(".csv", f"_{suf}.csv")
@@ -244,11 +258,21 @@ def stage_b(o):
         cap = [float(r["Ek"]) for r in csv.DictReader(open(ROUND1_CSV, newline=""))
                if r["dataset"] == DATASET and r["kind"] == "capacity" and r["latent"] == str(LATENT)
                and r["epochs"] == str(ep)]
+    if not cap and o["arms"] is not None and os.path.exists(ROUND1_CSV):
+        # selected-arms runs at other epochs: reuse the 500-epoch capacity (it only enters the headroom
+        # and prediction columns, not the gain) instead of a 1800-snapshot training
+        cap = [float(r["Ek"]) for r in csv.DictReader(open(ROUND1_CSV, newline=""))
+               if r["dataset"] == DATASET and r["kind"] == "capacity" and r["latent"] == str(LATENT)]
+        if cap:
+            print(f"[ns2]  capacity: no {ep}-epoch measurement, using the stored {cap[-1]:.1f} %")
     cap_Ek = cap[-1] if cap else None
+    long_ctrl = o["arms"] is None or "baseline_long" in o["arms"]
     plan = {}
     for n in o["n"]:
         best = best_configs(n)
         arms = [a for a in ARMS.get(n, ARMS[1000]) if a[1] in best]
+        if o["arms"] is not None:
+            arms = [a for a in arms if a[0] in o["arms"]]
         if best:
             plan[n] = (best, arms)
     if not plan:
@@ -263,7 +287,7 @@ def stage_b(o):
         for sub in range(o["subsets"]):
             if (DATASET, str(n), str(sub), "baseline", "", str(ep)) not in done:
                 samples += n
-            if n == 500 and (DATASET, str(n), str(sub), "baseline_long", "", str(LONG_EPOCHS)) not in done:
+            if long_ctrl and n == 500 and (DATASET, str(n), str(sub), "baseline_long", "", str(LONG_EPOCHS)) not in done:
                 samples += n * LONG_EPOCHS / ep
             for label, _, _, f in arms:
                 if (DATASET, str(n), str(sub), "aug", label, str(ep)) not in done:
@@ -303,7 +327,7 @@ def stage_b(o):
                                                  capacity_Ek=round(cap_Ek, 4), Ek=round(base, 4),
                                                  detR=round(float(detR), 6), status="ok", wall_s=round(wall)))
                 print(f"[ns2]  real-only Ek {base:.2f}%", flush=True)
-            if n == 500 and (DATASET, str(n), str(sub), "baseline_long", "", str(LONG_EPOCHS)) not in done:
+            if long_ctrl and n == 500 and (DATASET, str(n), str(sub), "baseline_long", "", str(LONG_EPOCHS)) not in done:
                 ek, detR, _, wall = vae.train(train, empty(train), S.val_real, tag=f"n={n} s{sub} real only "
                                               f"{LONG_EPOCHS} epochs", latent=LATENT, epochs=LONG_EPOCHS)
                 append(TRAIN_CSV, B_FIELDS, dict(info0, date=now(), kind="baseline_long", epochs=LONG_EPOCHS,

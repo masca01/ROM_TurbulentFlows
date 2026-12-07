@@ -38,6 +38,13 @@ Usage (from the repository folder):
     python3 studies/8_closure_wake/run_closure_wake.py --plan        # what is left and the time
     python3 studies/8_closure_wake/run_closure_wake.py               # A then B (or --stage A / --stage B)
     --cells Re100_n100_99,Re80_n100_99   --epochs N   --check-all   --suffix smoke
+    --nu-ratio 1       train with this nu_T / nu instead of the screen's best (no reproduction checks:
+                       they were done with the screened value)
+    --out-suffix nu1   write the trainings to closure_wake_results_nu1.csv, keep reading the screen
+
+Diversity check on N4 (Dec 2026, thesis Ch. 8: does a weaker closure keep more trajectory steps and
+give back the gain lost at nu_T = 3 nu?):
+    python3 studies/8_closure_wake/run_closure_wake.py --stage B --cells Re100_n400_N4 --nu-ratio 1 --out-suffix nu1
 """
 import os, sys, csv, time, collections
 import numpy as np
@@ -85,7 +92,7 @@ B_FIELDS = ["date", "cell", "dataset", "n_real", "subset", "kind", "latent", "K"
 
 
 def _args(argv):
-    o = {"plan": False, "stage": "AB", "cells": list(CELLS), "epochs": EPOCHS, "check_all": False}
+    o = {"plan": False, "stage": "AB", "cells": list(CELLS), "epochs": EPOCHS, "check_all": False, "nu_ratio": None}
     it = iter(argv)
     for a in it:
         if a == "--plan": o["plan"] = True
@@ -93,8 +100,12 @@ def _args(argv):
         elif a == "--cells": o["cells"] = next(it).split(",")
         elif a == "--epochs": o["epochs"] = int(next(it))
         elif a == "--check-all": o["check_all"] = True
+        elif a == "--nu-ratio": o["nu_ratio"] = float(next(it))
+        elif a == "--out-suffix":
+            global TRAIN_CSV
+            TRAIN_CSV = TRAIN_CSV.replace(".csv", f"_{next(it)}.csv")
         elif a == "--suffix":
-            global SCREEN_CSV, TRAIN_CSV
+            global SCREEN_CSV
             suf = next(it)
             SCREEN_CSV = SCREEN_CSV.replace(".csv", f"_{suf}.csv")
             TRAIN_CSV = TRAIN_CSV.replace(".csv", f"_{suf}.csv")
@@ -234,6 +245,8 @@ def stage_b(o):
     for cid in o["cells"]:
         c = CELLS[cid]
         x, means = best_ratio(cid)
+        if x is not None and o["nu_ratio"] is not None:
+            x = o["nu_ratio"]
         if x is None:
             print(f"          {cid:15s} no complete screen yet - run stage A first"); continue
         line = "  ".join(f"{k:g}: {v:.3f}" for k, v in sorted(means.items()))
@@ -246,7 +259,7 @@ def stage_b(o):
             na = n_aug_for(c["f"], c["n"])
             if (cid, str(sub), "closure", str(ep)) not in done:
                 samples += c["n"] + na
-            if o["check_all"] or sub == 0:
+            if o["nu_ratio"] is None and (o["check_all"] or sub == 0):
                 if (cid, str(sub), "check_baseline", str(ep)) not in done:
                     samples += c["n"]
                 if (cid, str(sub), "check_plain", str(ep)) not in done:
@@ -261,7 +274,8 @@ def stage_b(o):
         c = CELLS[cid]
         cap = capacity(c["ds"], c["lat"])
         for sub in range(c["nsub"]):
-            kinds = ["closure"] + (["check_baseline", "check_plain"] if (o["check_all"] or sub == 0) else [])
+            checks = o["nu_ratio"] is None and (o["check_all"] or sub == 0)
+            kinds = ["closure"] + (["check_baseline", "check_plain"] if checks else [])
             kinds = [k for k in kinds if (cid, str(sub), k, str(ep)) not in done]
             if not kinds:
                 continue
